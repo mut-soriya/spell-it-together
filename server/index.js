@@ -46,6 +46,10 @@ function createAppServer(options = {}) {
     res.sendFile(path.join(PUBLIC_DIR, 'index.html'));
   });
 
+  app.get('/characters.js', (_req, res) => {
+    res.sendFile(path.join(__dirname, '..', 'shared', 'characters.js'));
+  });
+
   const safeAck = (cb, result) => {
     if (typeof cb === 'function') {
       cb(result);
@@ -66,6 +70,14 @@ function createAppServer(options = {}) {
         safeAck(cb, game.updateSettings(socket, payload || {}));
       } catch (err) {
         safeAck(cb, { ok: false, error: 'Could not update settings.' });
+      }
+    });
+
+    socket.on('room:preview', (payload, cb) => {
+      try {
+        safeAck(cb, game.previewRoom(payload || {}));
+      } catch (err) {
+        safeAck(cb, { ok: false, error: 'Could not find that room.' });
       }
     });
 
@@ -90,6 +102,14 @@ function createAppServer(options = {}) {
         safeAck(cb, game.switchTeam(socket, payload || {}));
       } catch (err) {
         safeAck(cb, { ok: false, error: 'Could not switch team.' });
+      }
+    });
+
+    socket.on('player:chooseCharacter', (payload, cb) => {
+      try {
+        safeAck(cb, game.chooseCharacter(socket, payload || {}));
+      } catch (err) {
+        safeAck(cb, { ok: false, error: 'Could not change character.' });
       }
     });
 

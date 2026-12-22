@@ -12,9 +12,11 @@ All client-to-server events accept an optional Socket.io ack callback `(res) => 
 |---|---|---|---|
 | `room:create` | `{ teamCount: 2\|3\|4, playersPerTeam: 1..10, roundTimerSec?: 10..120, wordList?: string[] }` | Host | Returns `{ ok, pin, hostToken, isHost, room, settings }`. Default: 10 unique-letter words, 30s timer. |
 | `room:updateSettings` | `{ roundTimerSec?, wordList? }` | Host (lobby) | Validates no repeated letters, A–Z only, 2–12 chars. |
-| `room:join` | `{ pin, nickname, sessionToken? }` | Player | Strips spaces from PIN. Nickname 2–12 chars, unique (case-insensitive). Rejoins within 30s if disconnected. Returns `{ ok, rejoined, pin, sessionToken, isHost, player, room }`. |
+| `room:preview` | `{ pin }` | Anyone | Returns `{ ok, pin, phase, teamCount, teams: [{ id, name, shortName, color, playerCount, maxPlayers }] }` so joining players can choose a valid team. Does not join the room or reveal words. |
+| `room:join` | `{ pin, nickname, teamId?, character?, sessionToken? }` | Player | Strips spaces from PIN. Nickname 2–12 chars, unique (case-insensitive). Optionally chooses a team and character ID from the shared roster; otherwise the server balances the player and picks a character. Rejoins within 30s if disconnected. Returns `{ ok, rejoined, pin, sessionToken, isHost, player, room }`. |
 | `room:rejoinHost` | `{ pin, hostToken }` | Host | Reclaims host if room has no active host. |
 | `player:switchTeam` | `{ teamId }` | Player (lobby) | Moves player if target team has an open slot. |
+| `player:chooseCharacter` | `{ character }` | Player (lobby) | Changes the player to one of 40 mascots: five variants for each of eight species. |
 | `game:start` | `{}` | Host (lobby) | Requires at least 1 player on every team. |
 | `game:pick` | `{ letter }` | Player (playing) | Server checks rate limit (120ms min / 8 per sec) and wrong-pick 2s lock. |
 | `game:tieBreaker` | `{ word? }` | Host (podium) | Only when top teams are tied. Picks unused server word or validates custom `word`. |
@@ -34,4 +36,4 @@ All client-to-server events accept an optional Socket.io ack callback `(res) => 
 | `game:teamProgress` | Room | `{ teamId, progress, wordLength, foundLetters, pickedBy, pickedById, letter }` |
 | `game:pickWrong` | Picking player only | `{ letter, lockMs: 2000, lockUntil }` |
 | `game:roundResult` | Room | `{ roundNumber, totalWords, word, isTieBreaker, reason: "completed"\|"timeout", winnerTeamId, winnerTeamName, winnerTeamColor, scores, mvps, nextRoundInMs, nextRoundAt }` |
-| `game:podium` | Room | `{ standings, isTiedTop, tiedTopTeamIds, topScore, mvps, hasPlayedTieBreaker, tieBreakerCount }` |
+| `game:podium` | Room | `{ standings, playerStandings, isTiedTop, tiedTopTeamIds, topScore, mvps, hasPlayedTieBreaker, tieBreakerCount }` (`playerStandings` ranks every player by total correct letters; ties share ranks). |

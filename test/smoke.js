@@ -4,6 +4,7 @@ const assert = require('assert');
 const { io: ioClient } = require('socket.io-client');
 const { createAppServer } = require('../server/index');
 const { DEFAULT_WORDS, TIEBREAKER_WORDS, TIMINGS } = require('../server/constants');
+const { types: CHARACTER_TYPES, characters: CHARACTERS } = require('../shared/characters');
 const { hasRepeatedLetters, validateWordList } = require('../server/utils');
 
 function sleep(ms) {
@@ -43,6 +44,10 @@ async function main() {
   }
   assert.strictEqual(validateWordList(['APPLE']).ok, false, 'Must reject repeated letters');
   assert.strictEqual(validateWordList(['CAT', 'DOG']).ok, true, 'Must accept valid words');
+  assert.strictEqual(CHARACTER_TYPES.length, 8);
+  assert.ok(CHARACTER_TYPES.every((type) => type.variants.length >= 5), 'Every character type needs at least five variants');
+  assert.strictEqual(CHARACTERS.length, 40, 'Roster should expose five variants for all eight types');
+  assert.strictEqual(CHARACTERS.length, new Set(CHARACTERS).size, 'Character IDs must be unique');
 
   // Speed up round result transition only inside test? Keep real server defaults and test fast word list.
   const { server, store, close } = createAppServer();
@@ -71,7 +76,8 @@ async function main() {
     const homeHtml = await homeRes.text();
     assert.match(homeHtml, /\/styles\.css/);
     assert.match(homeHtml, /\/app\.js/);
-    for (const asset of ['/app.js', '/styles.css']) {
+    assert.match(homeHtml, /\/characters\.js/);
+    for (const asset of ['/app.js', '/styles.css', '/characters.js']) {
       const assetRes = await fetch(`${baseUrl}${asset}`);
       assert.strictEqual(assetRes.status, 200, `${asset} must be served`);
     }
@@ -93,27 +99,42 @@ async function main() {
     const pin = createRes.pin;
     console.log(`✓ Room created with PIN ${pin}`);
 
-    // 4. Join validation (nickname length, duplicate, formatted PIN with space)
+    // 4. Preview team choices, then validate and join
     const p1 = await makeClient();
+    const previewRes = await emitAck(p1, 'room:preview', { pin: `${pin.slice(0, 3)} ${pin.slice(3)}` });
+    assert.strictEqual(previewRes.ok, true);
+    assert.strictEqual(previewRes.teams.length, 2);
+    assert.strictEqual(previewRes.teams[0].playerCount, 0);
+    assert.strictEqual(JSON.stringify(previewRes).includes('CAT'), false);
+    const missingPreview = await emitAck(p1, 'room:preview', { pin: 'bad' });
+    assert.strictEqual(missingPreview.ok, false);
+
     const shortNick = await emitAck(p1, 'room:join', { pin, nickname: 'A' });
     assert.strictEqual(shortNick.ok, false);
     const longNick = await emitAck(p1, 'room:join', { pin, nickname: 'ABCDEFGHIJKLM' });
     assert.strictEqual(longNick.ok, false);
 
-    const j1 = await emitAck(p1, 'room:join', { pin: `${pin.slice(0, 3)} ${pin.slice(3)}`, nickname: 'Dalin' });
+    const j1 = await emitAck(p1, 'room:join', {
+      pin: `${pin.slice(0, 3)} ${pin.slice(3)}`,
+      nickname: 'Dalin',
+      teamId: 0,
+      character: 'cat_tiger',
+    });
     assert.strictEqual(j1.ok, true);
     assert.strictEqual(j1.player.teamId, 0);
+    assert.strictEqual(j1.player.character, 'cat_tiger');
 
     const p2 = await makeClient();
     const dupNick = await emitAck(p2, 'room:join', { pin, nickname: 'dalin' });
     assert.strictEqual(dupNick.ok, false, 'Duplicate nickname (case-insensitive) must be rejected');
 
-    const j2 = await emitAck(p2, 'room:join', { pin, nickname: 'Soriya' });
+    const j2 = await emitAck(p2, 'room:join', { pin, nickname: 'Soriya', teamId: 1, character: 'robot_bolt' });
     assert.strictEqual(j2.ok, true);
     assert.strictEqual(j2.player.teamId, 1);
+    assert.strictEqual(j2.player.character, 'robot_bolt');
 
     const p3 = await makeClient();
-    const j3 = await emitAck(p3, 'room:join', { pin, nickname: 'Sophea' });
+    const j3 = await emitAck(p3, 'room:join', { pin, nickname: 'Sophea', teamId: 0, character: 'dino_rex' });
     assert.strictEqual(j3.ok, true);
     assert.strictEqual(j3.player.teamId, 0);
 
@@ -129,6 +150,8 @@ async function main() {
     const switchRes = await emitAck(p2, 'player:switchTeam', { teamId: 0 });
     assert.strictEqual(switchRes.ok, true);
     const p4 = await makeClient();
+    const joinFullTeam = await emitAck(p4, 'room:join', { pin, nickname: 'Extra', teamId: 0 });
+    assert.strictEqual(joinFullTeam.ok, false, 'Cannot join a full preferred team');
     const fullCheck = await emitAck(p4, 'room:join', { pin, nickname: 'Extra' });
     assert.strictEqual(fullCheck.ok, true);
     assert.strictEqual(fullCheck.player.teamId, 1, 'Auto-assign should fill empty Team Orange');
@@ -141,6 +164,11 @@ async function main() {
 
     const switchBack = await emitAck(p2, 'player:switchTeam', { teamId: 1 });
     assert.strictEqual(switchBack.ok, true);
+    const characterRes = await emitAck(p2, 'player:chooseCharacter', { character: 'alien_comet' });
+    assert.strictEqual(characterRes.ok, true);
+    assert.strictEqual(characterRes.player.character, 'alien_comet');
+    const invalidCharacter = await emitAck(p2, 'player:chooseCharacter', { character: 'not-a-character' });
+    assert.strictEqual(invalidCharacter.ok, false);
     console.log('✓ Team switching, full-team guard and start guard verified');
 
     // 6. Start game & verify unique per-player layouts on Team Blue (p1 and p3)
@@ -159,6 +187,8 @@ async function main() {
     assert.strictEqual(l1.nextLetter, 'C');
     assert.strictEqual(rs.word, undefined, 'roundStart must not leak full word');
     assert.strictEqual(JSON.stringify(rs).includes('CAT'), false);
+    const lateCharacterChange = await emitAck(p2, 'player:chooseCharacter', { character: 'robot_bolt' });
+    assert.strictEqual(lateCharacterChange.ok, false, 'Characters cannot be changed after game start');
     console.log('✓ Per-player distinct layouts and hidden word verified');
 
     // 7. Wrong pick locks ONLY picking player for 2s; teammate unaffected
@@ -248,6 +278,10 @@ async function main() {
     assert.strictEqual(podium.isTiedTop, true);
     assert.strictEqual(podium.standings[0].rank, 1);
     assert.strictEqual(podium.standings[1].rank, 1);
+    assert.strictEqual(podium.playerStandings.length, 3);
+    assert.strictEqual(podium.playerStandings[0].nickname, 'Sophea');
+    assert.strictEqual(podium.playerStandings[0].lettersFound, 3);
+    assert.strictEqual(podium.playerStandings[1].rank, 1);
     console.log('✓ Podium & tie detection verified');
 
     // 12. Start tie-breaker word
@@ -272,6 +306,8 @@ async function main() {
     const finalPodium = await onceEvent(host, 'game:podium', 7000);
     assert.strictEqual(finalPodium.isTiedTop, false);
     assert.strictEqual(finalPodium.standings[0].id, 1);
+    assert.strictEqual(finalPodium.playerStandings[0].nickname, 'Soriya');
+    assert.strictEqual(finalPodium.playerStandings[0].lettersFound, 6);
     console.log('✓ Tie-breaker round verified');
 
     // 13. Play again resets to lobby

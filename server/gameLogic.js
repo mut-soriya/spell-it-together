@@ -2,6 +2,7 @@
 
 const {
   TEAMS,
+  CHARACTERS,
   DEFAULT_WORDS,
   TIEBREAKER_WORDS,
   LIMITS,
@@ -223,6 +224,31 @@ class GameManager {
       }));
   }
 
+  buildPlayerStandings(room) {
+    const ranked = Array.from(room.players.values()).sort(
+      (a, b) => b.totalCorrect - a.totalCorrect || a.nickname.localeCompare(b.nickname)
+    );
+    const standings = [];
+    for (let index = 0; index < ranked.length; index++) {
+      const player = ranked[index];
+      const previous = standings[index - 1];
+      const rank = index === 0
+        ? 1
+        : (player.totalCorrect === ranked[index - 1].totalCorrect ? previous.rank : index + 1);
+      standings.push({
+        rank,
+        playerId: player.id,
+        nickname: player.nickname,
+        character: player.character,
+        teamId: player.teamId,
+        teamName: room.teams[player.teamId].name,
+        teamColor: room.teams[player.teamId].color,
+        lettersFound: player.totalCorrect,
+      });
+    }
+    return standings;
+  }
+
   buildPodiumPayload(room) {
     const ranked = this.getAllTeamMembersSummary(room).sort(
       (a, b) => b.score - a.score || a.id - b.id
@@ -246,6 +272,7 @@ class GameManager {
       tiedTopTeamIds: isTiedTop ? tiedTopTeams.map((t) => t.id) : [],
       topScore,
       mvps: this.buildOverallMvps(room),
+      playerStandings: this.buildPlayerStandings(room),
       hasPlayedTieBreaker: room.tieBreakerCount > 0,
       tieBreakerCount: room.tieBreakerCount,
     };
@@ -450,6 +477,31 @@ class GameManager {
     };
   }
 
+  previewRoom(payload = {}) {
+    const pin = normalizePin(payload.pin);
+    if (!isValidPin(pin)) {
+      return { ok: false, error: 'Enter a valid 6-digit PIN.' };
+    }
+    const room = this.store.getRoom(pin);
+    if (!room) {
+      return { ok: false, error: 'Room not found. Check the PIN and try again.' };
+    }
+    return {
+      ok: true,
+      pin,
+      phase: room.phase,
+      teamCount: room.teamCount,
+      teams: room.teams.map((team) => ({
+        id: team.id,
+        name: team.name,
+        shortName: team.shortName,
+        color: team.color,
+        playerCount: this.getTeamPlayers(room, team.id).length,
+        maxPlayers: room.playersPerTeam,
+      })),
+    };
+  }
+
   joinRoom(socket, payload = {}) {
     const pin = normalizePin(payload.pin);
     if (!isValidPin(pin)) {
@@ -517,16 +569,33 @@ class GameManager {
       return { ok: false, error: 'Game has already started. Rejoin with your previous nickname if you disconnected.' };
     }
 
-    const teamId = this.getAvailableTeamId(room);
+    const requestedTeamId = payload.teamId === undefined || payload.teamId === null || payload.teamId === ''
+      ? null
+      : parseIntInRange(payload.teamId, 0, TEAMS.length - 1);
+    if (payload.teamId !== undefined && payload.teamId !== null && payload.teamId !== '' && requestedTeamId === null) {
+      return { ok: false, error: 'Invalid team.' };
+    }
+    if (requestedTeamId !== null && requestedTeamId >= room.teamCount) {
+      return { ok: false, error: 'That team is not available in this room.' };
+    }
+    const teamId = requestedTeamId === null ? this.getAvailableTeamId(room) : requestedTeamId;
     if (teamId === null) {
       return { ok: false, error: 'This room is full.' };
+    }
+    if (this.getTeamPlayers(room, teamId).length >= room.playersPerTeam) {
+      return { ok: false, error: 'That team is full.' };
+    }
+
+    const existingChars = this.getTeamPlayers(room, teamId).map((p) => p.character);
+    const character = payload.character === undefined
+      ? pickCharacterForTeam(existingChars)
+      : payload.character;
+    if (!CHARACTERS.includes(character)) {
+      return { ok: false, error: 'Choose a valid character.' };
     }
 
     // Leave any previous room this socket was in
     this.handleLeave(socket);
-
-    const existingChars = this.getTeamPlayers(room, teamId).map((p) => p.character);
-    const character = pickCharacterForTeam(existingChars);
     const playerId = generateToken();
     const sessionToken = generateToken();
 
@@ -625,6 +694,34 @@ class GameManager {
     }
 
     player.teamId = targetTeamId;
+    this.store.touchRoom(room);
+    this.broadcastRoomUpdate(room);
+
+    return {
+      ok: true,
+      player: this.getPrivatePlayerState(room, player),
+      room: this.getPublicRoomSnapshot(room),
+    };
+  }
+
+  chooseCharacter(socket, payload = {}) {
+    const meta = this.store.getSocketMeta(socket.id);
+    if (!meta || meta.role !== 'player') {
+      return { ok: false, error: 'Join as a player to choose a character.' };
+    }
+    const room = this.store.getRoom(meta.pin);
+    if (!room) return { ok: false, error: 'Room not found.' };
+    if (room.phase !== 'lobby') {
+      return { ok: false, error: 'Characters can only be changed in the lobby.' };
+    }
+
+    const player = room.players.get(meta.playerId);
+    if (!player) return { ok: false, error: 'Player not found.' };
+    if (!CHARACTERS.includes(payload.character)) {
+      return { ok: false, error: 'Choose a valid character.' };
+    }
+
+    player.character = payload.character;
     this.store.touchRoom(room);
     this.broadcastRoomUpdate(room);
 

@@ -7,16 +7,7 @@ const TEAMS = [
   { id: 3, name: 'Team Pink', shortName: 'Pink', color: '#F472B6', shadow: '#BE185D' },
 ];
 
-const CHARACTERS = [
-  'slime',
-  'cat',
-  'robot',
-  'ghost',
-  'alien',
-  'dino',
-  'bunny',
-  'monster',
-];
+const { characters: CHARACTERS } = require('../shared/characters');
 
 const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
 

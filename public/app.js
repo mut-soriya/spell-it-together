@@ -4,6 +4,8 @@ const socket = io();
 const DEFAULT_WORDS = ['CAT', 'LOVE', 'STAR', 'CLOUD', 'OCEAN', 'BRIGHT', 'PLANET', 'GARDEN', 'MONKEY', 'DOLPHIN'];
 const HOST_STORAGE_KEY = 'spellTogetherHost';
 const PLAYER_STORAGE_KEY = 'spellTogetherPlayer';
+const { types: CHARACTER_TYPES, variants: CHARACTER_VARIANTS, characters: CHARACTERS } = window.SPELL_CHARACTER_ROSTER;
+const DEFAULT_CHARACTER = CHARACTERS[0];
 
 const state = {
   homeMode: 'create',
@@ -21,6 +23,12 @@ const state = {
   noticeIsError: false,
   lastWrongLetter: '',
   reconnectAttempt: '',
+  characterChoice: DEFAULT_CHARACTER,
+  characterTypeChoice: 'slime',
+  joinDraft: null,
+  joinPreview: null,
+  joinTeamChoice: null,
+  joinError: '',
 };
 
 const screen = document.getElementById('screen');
@@ -85,7 +93,9 @@ function clearSavedRoom() {
 }
 
 function characterSvg(character, color) {
-  const fill = safeColor(color);
+  const variant = CHARACTER_VARIANTS[character];
+  const species = variant ? variant.typeId : character;
+  const fill = safeColor(variant ? variant.color : color);
   const gradientId = `mascot-gradient-${++mascotId}`;
   const outline = 'stroke="#21183e" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"';
   const eye = (x, y, pupilX) => `<ellipse cx="${x}" cy="${y}" rx="9" ry="11" fill="#fff" ${outline}/><ellipse cx="${pupilX}" cy="${y + 1}" rx="4" ry="6" fill="#21183e"/><circle cx="${pupilX + 1}" cy="${y - 2}" r="1.7" fill="#fff"/>`;
@@ -99,7 +109,55 @@ function characterSvg(character, color) {
     bunny: `<path d="M31 43C15 14 18 4 29 9c9 4 15 21 19 31 4-11 11-27 20-31 11-5 14 5-2 34" fill="url(#${gradientId})" ${outline}/><path d="M29 17c3 2 8 11 12 22m26-21c-4 4-8 12-11 21" fill="none" stroke="#ffd7e4" stroke-width="7" stroke-linecap="round"/><ellipse cx="48" cy="59" rx="33" ry="28" fill="url(#${gradientId})" ${outline}/>${eye(36, 54, 38)}${eye(60, 54, 62)}<ellipse cx="48" cy="68" rx="5" ry="4" fill="#f57b99" ${outline}/><path d="M48 71v5m0 0q-5 7-10 0m10 0q5 7 10 0" fill="none" ${outline}/><circle cx="27" cy="67" r="4" fill="#ff91a4"/><circle cx="69" cy="67" r="4" fill="#ff91a4"/>`,
     monster: `<path d="M19 33 12 20l19 5c10-7 24-7 34 0l19-5-7 18c5 8 5 20 1 29-6 12-18 17-30 17S24 79 18 67c-4-9-4-24 1-34Z" fill="url(#${gradientId})" ${outline}/><path d="m18 27-4-3m68 3 4-3" stroke="#fff" stroke-width="5" stroke-linecap="round"/><ellipse cx="48" cy="47" rx="17" ry="19" fill="#fff" ${outline}/><ellipse cx="52" cy="47" rx="7" ry="9" fill="#21183e"/><circle cx="55" cy="43" r="3" fill="#fff"/><path d="M33 67q15 16 30 0" fill="#fff" ${outline}/><path d="m43 69 5 8 5-8" fill="#ff91a4" ${outline}/><circle cx="27" cy="59" r="4" fill="#ff91a4"/><circle cx="69" cy="59" r="4" fill="#ff91a4"/>`,
   };
-  return `<span class="avatar avatar-${shapes[character] ? character : 'slime'}" aria-hidden="true"><svg class="mascot-svg" viewBox="0 0 96 96" focusable="false" aria-hidden="true"><defs><linearGradient id="${gradientId}" x1="0" y1="0" x2=".8" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".48"/><stop offset=".38" stop-color="${fill}"/><stop offset="1" stop-color="${fill}" stop-opacity=".88"/></linearGradient></defs><ellipse cx="48" cy="87" rx="25" ry="5" fill="#08051b" opacity=".2"/>${shapes[character] || shapes.slime}</svg></span>`;
+  const badge = variant ? `<g class="avatar-badge"><circle cx="75" cy="23" r="11" fill="#21183e" stroke="#fff" stroke-width="2"/><text x="75" y="27" fill="${fill}" text-anchor="middle" font-size="11" font-weight="900">${escapeHtml(variant.mark)}</text></g>` : '';
+  return `<span class="avatar avatar-${shapes[species] ? species : 'slime'}" aria-hidden="true"><svg class="mascot-svg" viewBox="0 0 96 96" focusable="false" aria-hidden="true"><defs><linearGradient id="${gradientId}" x1="0" y1="0" x2=".8" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".48"/><stop offset=".38" stop-color="${fill}"/><stop offset="1" stop-color="${fill}" stop-opacity=".88"/></linearGradient></defs><ellipse cx="48" cy="87" rx="25" ry="5" fill="#08051b" opacity=".2"/>${shapes[species] || shapes.slime}${badge}</svg></span>`;
+}
+
+function renderCharacterVariants(typeId, selected, lobby = false) {
+  const type = CHARACTER_TYPES.find((item) => item.id === typeId) || CHARACTER_TYPES[0];
+  const attribute = lobby ? 'data-lobby-character-choice' : 'data-character-choice';
+  return type.variants.map((variant) => {
+    const isSelected = variant.id === selected;
+    return `<button class="character-choice ${isSelected ? 'is-selected' : ''}" type="button" ${attribute}="${variant.id}" aria-pressed="${isSelected}" style="--character-color:${safeColor(variant.color)}">${characterSvg(variant.id)}<span>${escapeHtml(variant.name)}</span></button>`;
+  }).join('');
+}
+
+function renderCharacterPicker(selected, lobby = false) {
+  const selectedVariant = CHARACTER_VARIANTS[selected] || CHARACTER_VARIANTS[DEFAULT_CHARACTER];
+  const typeId = state.characterTypeChoice || selectedVariant.typeId;
+  const typeTabs = CHARACTER_TYPES.map((type) => {
+    const isSelected = type.id === typeId;
+    const sample = type.variants[0];
+    return `<button class="character-type-choice ${isSelected ? 'is-selected' : ''}" type="button" data-character-type-choice="${type.id}" aria-pressed="${isSelected}" title="${type.name}">${characterSvg(sample.id)}<span>${type.name}</span></button>`;
+  }).join('');
+  return `<div class="character-picker" data-character-picker="${lobby ? 'lobby' : 'join'}" role="group" aria-label="Choose a character type"><div class="character-type-tabs">${typeTabs}</div><div class="character-options" role="group" aria-label="Character variants">${renderCharacterVariants(typeId, selected, lobby)}</div></div>`;
+}
+
+function bindCharacterPicker(picker, onSelect) {
+  const lobby = picker.dataset.characterPicker === 'lobby';
+  const variantAttribute = lobby ? 'data-lobby-character-choice' : 'data-character-choice';
+  const bindVariants = () => {
+    for (const button of picker.querySelectorAll(`[${variantAttribute}]`)) {
+      button.addEventListener('click', () => {
+        const character = button.getAttribute(variantAttribute);
+        onSelect(character);
+      });
+    }
+  };
+  for (const button of picker.querySelectorAll('[data-character-type-choice]')) {
+    button.addEventListener('click', () => {
+      state.characterTypeChoice = button.dataset.characterTypeChoice;
+      for (const typeButton of picker.querySelectorAll('[data-character-type-choice]')) {
+        const selected = typeButton === button;
+        typeButton.classList.toggle('is-selected', selected);
+        typeButton.setAttribute('aria-pressed', String(selected));
+      }
+      picker.querySelector('.character-options').innerHTML =
+        renderCharacterVariants(state.characterTypeChoice, state.characterChoice, lobby);
+      bindVariants();
+    });
+  }
+  bindVariants();
 }
 
 function renderHome() {
@@ -112,10 +170,10 @@ function renderHome() {
         <p>${isCreate ? 'Pick the number of teams and players per team. Then invite everyone with your room PIN.' : 'Enter the PIN from your host and choose a nickname to join the game.'}</p>
         <div class="hero-chips"><span class="chip">Play from any device</span><span class="chip">2–4 teams</span></div>
         <div class="mascot-showcase" aria-hidden="true">
-          ${characterSvg('slime', TEAM_COLORS[0])}
-          ${characterSvg('cat', TEAM_COLORS[1])}
-          ${characterSvg('dino', TEAM_COLORS[2])}
-          ${characterSvg('monster', TEAM_COLORS[3])}
+          ${characterSvg('slime_comet')}
+          ${characterSvg('cat_galaxy')}
+          ${characterSvg('dino_spike')}
+          ${characterSvg('monster_gloop')}
         </div>
       </div>
       <section class="card setup-card">
@@ -157,15 +215,16 @@ function renderHome() {
           <h2>Join the game room</h2>
           <p class="setup-intro">Enter the PIN from your host.</p>
           <form id="join-form">
-            <div class="field"><label for="join-pin">Room PIN</label><input id="join-pin" name="pin" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="e.g. 482 913" required></div>
-            <div class="field"><label for="join-nickname">Nickname</label><input id="join-nickname" name="nickname" minlength="2" maxlength="12" autocomplete="nickname" placeholder="2–12 characters" required></div>
-            <button class="btn btn-block" type="submit">Join room <span aria-hidden="true">→</span></button>
+            <div class="field"><label for="join-pin">Room PIN</label><input id="join-pin" name="pin" inputmode="numeric" autocomplete="one-time-code" maxlength="7" value="${escapeHtml(state.joinDraft ? state.joinDraft.pin : '')}" placeholder="e.g. 482 913" required></div>
+            <div class="field"><label for="join-nickname">Nickname</label><input id="join-nickname" name="nickname" minlength="2" maxlength="12" autocomplete="nickname" value="${escapeHtml(state.joinDraft ? state.joinDraft.nickname : '')}" placeholder="2–12 characters" required></div>
+            <button class="btn btn-block" type="submit">Choose team &amp; character <span aria-hidden="true">→</span></button>
             <p id="join-error" class="error-message" aria-live="polite"></p>
           </form>
           <p class="setup-footnote">Play from any device, anywhere.</p>
         `}
       </section>
-    </section>`;
+    </section>
+    ${state.joinPreview ? renderJoinDialog() : ''}`;
 
   for (const button of screen.querySelectorAll('[data-home-mode]')) {
     button.addEventListener('click', () => {
@@ -199,11 +258,101 @@ function renderHome() {
   if (createForm) createForm.addEventListener('submit', createRoom);
   const joinForm = document.getElementById('join-form');
   if (joinForm) {
-    joinForm.addEventListener('submit', joinRoom);
+    joinForm.addEventListener('submit', previewJoin);
     document.getElementById('join-pin').addEventListener('input', (event) => {
       event.target.value = event.target.value.replace(/\D/g, '').slice(0, 6);
     });
   }
+  if (state.joinPreview) bindJoinDialog();
+}
+
+function renderJoinDialog() {
+  const preview = state.joinPreview;
+  const teams = preview.teams.map((team) => {
+    const full = team.playerCount >= team.maxPlayers;
+    const selected = team.id === state.joinTeamChoice;
+    return `<button class="join-team-choice ${selected ? 'is-selected' : ''}" type="button" data-join-team-choice="${team.id}" aria-pressed="${selected}" ${full ? 'disabled' : ''} style="--team-color:${safeColor(team.color)}"><span class="team-choice-name"><i></i><strong>${escapeHtml(team.name)}</strong></span><span class="team-choice-capacity">${full ? 'Team full' : `${team.playerCount} / ${team.maxPlayers} players`}</span>${selected ? '<span class="team-choice-check" aria-hidden="true">✓</span>' : ''}</button>`;
+  }).join('');
+  const character = CHARACTER_VARIANTS[state.characterChoice] || CHARACTER_VARIANTS[DEFAULT_CHARACTER];
+  const openTeams = preview.teams.some((team) => team.playerCount < team.maxPlayers);
+  return `<div class="join-modal-backdrop" data-join-backdrop>
+    <section class="join-modal screen-enter" role="dialog" aria-modal="true" aria-labelledby="join-modal-title" aria-describedby="join-modal-description">
+      <header class="join-modal-header"><div><span class="modal-kicker">PLAYER SETUP · ROOM ${escapeHtml(preview.pin)}</span><h2 id="join-modal-title">Choose your side</h2></div><button class="modal-close" type="button" data-close-join aria-label="Close player setup">×</button></header>
+      <p id="join-modal-description" class="join-modal-intro">Pick your team, then find a mascot that fits your style.</p>
+      <div class="join-step-heading"><span class="step-number">1</span><div><strong>Choose your team</strong><small>Switch teams later from the lobby.</small></div></div>
+      <div class="join-team-choices">${teams}</div>
+      <div class="join-step-heading character-step-heading"><span class="step-number">2</span><div><strong>Choose your character</strong><small>8 species · 5 styles in every species.</small></div></div>
+      <div class="join-character-picker">${renderCharacterPicker(state.characterChoice)}</div>
+      <p class="join-picked-character">Selected: <strong id="join-picked-character">${escapeHtml(`${character.typeName} · ${character.name}`)}</strong></p>
+      <p id="join-confirm-error" class="error-message" aria-live="polite">${escapeHtml(state.joinError)}</p>
+      ${openTeams ? '' : '<p class="room-full-note">This room is full. Ask the host for an open slot.</p>'}
+      <div class="join-modal-actions"><button id="confirm-join" class="btn btn-block" type="button" ${state.joinTeamChoice === null || !openTeams ? 'disabled' : ''}>Join the game <span aria-hidden="true">→</span></button><button class="text-button" type="button" data-close-join>Back</button></div>
+    </section>
+  </div>`;
+}
+
+function bindJoinDialog() {
+  const backdrop = screen.querySelector('[data-join-backdrop]');
+  document.body.classList.add('has-join-modal');
+  document.documentElement.classList.add('has-join-modal');
+  window.scrollTo(0, 0);
+  const closeButtons = screen.querySelectorAll('[data-close-join]');
+  const closeDialog = () => {
+    state.joinPreview = null;
+    state.joinTeamChoice = null;
+    state.joinError = '';
+    document.body.classList.remove('has-join-modal');
+    document.documentElement.classList.remove('has-join-modal');
+    document.removeEventListener('keydown', closeJoinDialogOnEscape);
+    render();
+  };
+  for (const button of closeButtons) button.addEventListener('click', closeDialog);
+  backdrop.addEventListener('click', (event) => {
+    if (event.target === backdrop) closeDialog();
+  });
+  document.removeEventListener('keydown', closeJoinDialogOnEscape);
+  document.addEventListener('keydown', closeJoinDialogOnEscape);
+
+  for (const button of screen.querySelectorAll('[data-join-team-choice]')) {
+    button.addEventListener('click', () => {
+      state.joinTeamChoice = Number(button.dataset.joinTeamChoice);
+      for (const choice of screen.querySelectorAll('[data-join-team-choice]')) {
+        const selected = choice === button;
+        choice.classList.toggle('is-selected', selected);
+        choice.setAttribute('aria-pressed', String(selected));
+        const check = choice.querySelector('.team-choice-check');
+        if (selected && !check) choice.insertAdjacentHTML('beforeend', '<span class="team-choice-check" aria-hidden="true">✓</span>');
+        else if (!selected && check) check.remove();
+      }
+      document.getElementById('confirm-join').disabled = false;
+    });
+  }
+
+  const picker = screen.querySelector('[data-character-picker="join"]');
+  bindCharacterPicker(picker, (characterId) => {
+    state.characterChoice = characterId;
+    const variant = CHARACTER_VARIANTS[characterId];
+    document.getElementById('join-picked-character').textContent = `${variant.typeName} · ${variant.name}`;
+    for (const button of picker.querySelectorAll('[data-character-choice]')) {
+      const selected = button.dataset.characterChoice === characterId;
+      button.classList.toggle('is-selected', selected);
+      button.setAttribute('aria-pressed', String(selected));
+    }
+  });
+  document.getElementById('confirm-join').addEventListener('click', completeJoin);
+  const firstTeam = screen.querySelector('[data-join-team-choice]:not(:disabled)');
+  (firstTeam || screen.querySelector('[data-close-join]')).focus({ preventScroll: true });
+}
+
+function closeJoinDialogOnEscape(event) {
+  if (event.key !== 'Escape' || !state.joinPreview) return;
+  state.joinPreview = null;
+  state.joinTeamChoice = null;
+  state.joinError = '';
+  document.body.classList.remove('has-join-modal');
+  document.documentElement.classList.remove('has-join-modal');
+  document.removeEventListener('keydown', closeJoinDialogOnEscape);
+  render();
 }
 
 function updateCreateSummary() {
@@ -238,6 +387,13 @@ function renderTeamCard(team, lobby = false) {
 function renderLobby() {
   const room = state.room;
   const ownTeam = state.player ? state.player.teamId : -1;
+  if (state.player) {
+    const selectedCharacter = CHARACTER_VARIANTS[state.player.character];
+    if (selectedCharacter) {
+      state.characterChoice = state.player.character;
+      state.characterTypeChoice = selectedCharacter.typeId;
+    }
+  }
   const playerCount = room.teams.reduce((sum, team) => sum + team.playerCount, 0);
   const settings = state.settings || {};
   const hostControls = state.isHost ? `
@@ -257,9 +413,10 @@ function renderLobby() {
 
   const playerControls = state.player ? `
     <section class="panel">
-      <h3>Your team</h3>
-      <p class="small">Switch teams any time before the game begins. Full teams are locked.</p>
+      <h3>Make it yours</h3>
+      <p class="small">Change your team or character any time before the game begins.</p>
       ${renderTeamPicker(ownTeam)}
+      <div class="field"><span class="field-label">Your character</span>${renderCharacterPicker(state.player.character, true)}</div>
     </section>` : '';
 
   screen.innerHTML = `
@@ -291,6 +448,8 @@ function renderLobby() {
   for (const select of screen.querySelectorAll('[data-team-choice]')) {
     select.addEventListener('change', switchTeam);
   }
+  const characterPicker = screen.querySelector('[data-character-picker="lobby"]');
+  if (characterPicker) bindCharacterPicker(characterPicker, chooseCharacter);
 }
 
 function renderTeamPicker(ownTeam) {
@@ -300,6 +459,20 @@ function renderTeamPicker(ownTeam) {
     return `<option value="${team.id}" ${team.id === ownTeam ? 'selected' : ''} ${full ? 'disabled' : ''}>${escapeHtml(team.shortName)} · ${team.playerCount}/${team.maxPlayers}${full ? ' (full)' : ''}</option>`;
   }).join('');
   return `<div class="field"><label for="team-choice">Switch to team</label><select id="team-choice" data-team-choice ${state.room.phase !== 'lobby' ? 'disabled' : ''}>${choices}</select></div>`;
+}
+
+async function chooseCharacter(character) {
+  const response = await emitAck('player:chooseCharacter', { character });
+  if (!response.ok) {
+    showNotice(response.error, true);
+    return;
+  }
+  state.player = response.player;
+  state.room = response.room;
+  state.characterChoice = response.player.character;
+  state.characterTypeChoice = (CHARACTER_VARIANTS[response.player.character] || CHARACTER_VARIANTS[DEFAULT_CHARACTER]).typeId;
+  showNotice('Character changed! Looking good.');
+  render();
 }
 
 function renderGame() {
@@ -380,7 +553,7 @@ function renderResult() {
         <p>${message}</p>
         <div class="result-word">${escapeHtml(result.word)}</div>
         <div class="result-scores">${result.scores.map((team) => `<div class="score-chip" style="border-color:${safeColor(team.color)}66">${escapeHtml(team.name)} · ${team.score} pt${team.score === 1 ? '' : 's'}</div>`).join('')}</div>
-        ${mvp ? `<div class="mvp-card">${characterSvg(mvp.character, TEAM_COLORS[mvp.teamId])}<div><span class="small">Round MVPs</span><strong>${escapeHtml(mvp.nickname)} · ${mvp.count} letter${mvp.count === 1 ? '' : 's'}</strong>${mvps.slice(1).map((player) => `<span class="mvp-runner-up">${escapeHtml(player.nickname)} · ${player.count}</span>`).join('')}</div></div>` : '<p class="small">No letters found this round — next one is yours!</p>'}
+        ${mvp ? `<div class="mvp-feature"><span class="mvp-crown" aria-hidden="true">★</span>${characterSvg(mvp.character, TEAM_COLORS[mvp.teamId])}<div class="mvp-copy"><span class="mvp-title">Round MVP</span><strong>${escapeHtml(mvp.nickname)}</strong><span class="mvp-achievement">${mvp.count} letter${mvp.count === 1 ? '' : 's'} found · ${escapeHtml(result.scores.find((team) => team.id === mvp.teamId)?.name || '')}</span></div></div>${mvps.length > 1 ? `<div class="mvp-runner-ups"><span>Also on the board</span>${mvps.slice(1).map((player) => `<span>${escapeHtml(player.nickname)} <b>${player.count}</b></span>`).join('')}</div>` : ''}` : '<p class="small">No letters found this round — next one is yours!</p>'}
         <p id="result-countdown" class="hint" style="margin:18px 0 0">Next round loading…</p>
       </article>
     </section>`;
@@ -395,6 +568,7 @@ function renderPodium() {
   }
   const leaders = podium.standings.filter((team) => team.rank === 1);
   const heading = podium.isTiedTop ? 'It’s a tie!' : `${escapeHtml(leaders[0] ? leaders[0].name : 'The team')} takes the crown!`;
+  const playerStandings = podium.playerStandings || [];
   const tieActions = state.isHost && podium.isTiedTop ? `
     <form id="tie-form" class="tie-form">
       <label class="sr-only" for="tie-word">Optional tie-breaker word</label>
@@ -406,6 +580,7 @@ function renderPodium() {
       <p class="eyebrow">Final podium</p><h1>${heading}</h1>
       <p>${podium.isTiedTop ? 'The top teams are level. Play a tie-breaker or keep this result.' : 'What an incredible game. Here’s where every team finished.'}</p>
       <div class="podium-list">${podium.standings.map((team) => `<article class="standing" style="--team-color:${safeColor(team.color)}"><span class="rank-number">${team.rank === 1 ? '★' : team.rank}</span><span class="standing-name">${escapeHtml(team.name)}</span><span class="standing-score">${team.score} pt${team.score === 1 ? '' : 's'}</span></article>`).join('')}</div>
+      ${playerStandings.length ? `<section class="player-leaderboard" aria-labelledby="player-leaderboard-title"><div class="leaderboard-heading"><span class="leaderboard-trophy" aria-hidden="true">🏆</span><div><p class="eyebrow">Every letter counts</p><h2 id="player-leaderboard-title">Player leaderboard</h2></div></div><div class="leaderboard-scroll"><table><thead><tr><th scope="col">Rank</th><th scope="col">Player</th><th scope="col">Team</th><th scope="col">Letters found</th></tr></thead><tbody>${playerStandings.map((player) => `<tr><td><span class="leaderboard-rank">${player.rank === 1 ? '★' : player.rank}</span></td><td><span class="leaderboard-player">${characterSvg(player.character, player.teamColor)}<strong>${escapeHtml(player.nickname)}</strong></span></td><td><span class="leaderboard-team"><i style="--team-color:${safeColor(player.teamColor)}"></i>${escapeHtml(player.teamName)}</span></td><td class="leaderboard-score">${player.lettersFound}</td></tr>`).join('')}</tbody></table></div></section>` : ''}
       ${podium.mvps && podium.mvps.length ? `<p class="eyebrow">Top letter finders</p><div class="top-finders">${podium.mvps.slice(0, 3).map((player, index) => `<div class="top-finder">${characterSvg(player.character, TEAM_COLORS[player.teamId])}<div><strong>${index + 1}. ${escapeHtml(player.nickname)}</strong><span>${player.count} letters</span></div></div>`).join('')}</div>` : ''}
       ${state.isHost ? `<div class="podium-actions">${tieActions}<button id="play-again" class="btn" type="button">Play again</button></div>` : '<p class="hint">The host can start another game when you’re ready.</p>'}
       <div class="center" style="margin-top:18px"><button id="leave-room" class="text-button" type="button">Leave room</button></div>
@@ -454,16 +629,43 @@ async function createRoom(event) {
   render();
 }
 
-async function joinRoom(event) {
+async function previewJoin(event) {
   event.preventDefault();
   const form = new FormData(event.currentTarget);
   const nickname = String(form.get('nickname') || '').trim();
   const pin = String(form.get('pin') || '').replace(/\s/g, '');
-  const response = await emitAck('room:join', { pin, nickname });
+  const response = await emitAck('room:preview', { pin });
   if (!response.ok) {
     document.getElementById('join-error').textContent = response.error;
     return;
   }
+  state.joinDraft = { pin: response.pin, nickname };
+  state.joinPreview = response;
+  state.joinTeamChoice = null;
+  state.joinError = '';
+  if (!CHARACTER_VARIANTS[state.characterChoice]) state.characterChoice = DEFAULT_CHARACTER;
+  state.characterTypeChoice = CHARACTER_VARIANTS[state.characterChoice].typeId;
+  render();
+}
+
+async function completeJoin() {
+  if (!state.joinDraft || state.joinTeamChoice === null) return;
+  const response = await emitAck('room:join', {
+    ...state.joinDraft,
+    teamId: state.joinTeamChoice,
+    character: state.characterChoice,
+  });
+  if (!response.ok) {
+    state.joinError = response.error;
+    document.getElementById('join-confirm-error').textContent = response.error;
+    return;
+  }
+  state.joinPreview = null;
+  state.joinDraft = null;
+  state.joinTeamChoice = null;
+  state.joinError = '';
+  document.body.classList.remove('has-join-modal');
+  document.documentElement.classList.remove('has-join-modal');
   sessionStorage.removeItem(HOST_STORAGE_KEY);
   sessionStorage.setItem(PLAYER_STORAGE_KEY, JSON.stringify({
     pin: response.pin,
@@ -471,6 +673,8 @@ async function joinRoom(event) {
     sessionToken: response.sessionToken,
   }));
   defaultRoomState(response, response.isHost);
+  state.characterChoice = response.player.character;
+  state.characterTypeChoice = (CHARACTER_VARIANTS[state.characterChoice] || CHARACTER_VARIANTS[DEFAULT_CHARACTER]).typeId;
   showNotice(response.rejoined ? `Welcome back, ${response.player.nickname}!` : `You’re in, ${response.player.nickname}!`);
   render();
 }

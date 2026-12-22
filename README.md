@@ -17,7 +17,7 @@ Open [http://localhost:3000](http://localhost:3000). The server listens on port 
 
 1. Start the server and open `http://localhost:3000` in four browser tabs (or separate browser profiles).
 2. In tab 1, create a room with 2 teams and at least 2 slots per team. Share the displayed PIN.
-3. In tabs 2–4, join with that PIN and three different nicknames. Players are assigned to the least-filled team; use the team selector in the lobby if you want to test switching.
+3. In tabs 2–4, enter that PIN and three different nicknames. Choose a team and a character in the join popup; both can be changed again in the lobby.
 4. In tab 1, save the default word list or leave it unchanged. Start the game once both teams have a player.
 5. In a player tab, select the highlighted next letter from that player's shuffled grid. The first default word is `CAT`. Teammates share progress, while every player gets a different letter order.
 6. Try an incorrect letter to verify that only that player is locked briefly. Finish a word to see the round result and scores. The host can play again from the final podium.
@@ -33,11 +33,11 @@ The smoke test checks room validation, privacy, team assignment, shuffled layout
 ## Game flow
 
 - Hosts create a room and configure 2–4 teams, 1–10 player slots per team, a 10–120 second timer, and 1–30 words.
-- Players join by six-digit PIN and unique 2–12 character nickname, select a team with room, and can reconnect for 30 seconds if disconnected.
+- Players join by six-digit PIN and unique 2–12 character nickname, choose a team and a mascot from eight species with five variants each, and can change either while in the lobby. Players can reconnect for 30 seconds if disconnected.
 - Reconnect credentials are saved in per-tab session storage, so multiple player/host tabs in the same browser do not reuse each other's identity.
 - Every correct pick advances that player's team. A wrong pick locks only the picker for two seconds. Picks are rate-limited on the server.
 - A completed word awards one point. If time runs out, no team scores. Round results remain on screen for five seconds.
-- Final standings include each team and top letter finders. If the leading teams are tied, the host can start a server-selected or optional custom tie-breaker.
+- Final standings include a ranked score table for every player (correct letters found), team scores, and top letter finders. If the leading teams are tied, the host can start a server-selected or optional custom tie-breaker.
 - Rooms are held in memory and removed after two hours without activity.
 
 ## Project structure
@@ -49,6 +49,8 @@ server/
   index.js         Express, Socket.io events, and HTTP endpoints
   roomStore.js     In-memory rooms and expiry cleanup
   utils.js         Validation, PINs, and private layout helpers
+shared/
+  characters.js    Shared mascot species and variant catalog
 public/
   index.html       App shell
   app.js           Plain JavaScript Socket.io client and screens
